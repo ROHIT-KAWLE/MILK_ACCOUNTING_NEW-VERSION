@@ -1109,18 +1109,30 @@ def sb_table_for_path(path: str) -> tuple[str, str]:
 
 def sb_next_id(table: str, pk: str) -> int:
     """
-    Get next integer ID safely from DB (max(pk)+1).
+    Get next integer ID safely from DB (max(pk)+1) and local CSV.
     Prevents collisions across multiple sessions/users.
     """
-    sb = get_sb()
-    resp = sb.table(table).select(pk).order(pk, desc=True).limit(1).execute()
-    data = resp.data or []
-    if not data:
-        return 1
+    max_id = 0
     try:
-        return int(data[0][pk]) + 1
-    except Exception:
-        return 1
+        sb = get_sb()
+        resp = sb.table(table).select(pk).order(pk, desc=True).limit(1).execute()
+        data = resp.data or []
+        if data:
+            max_id = int(data[0][pk])
+    except Exception as _e:
+        print(f"sb_next_id DB fetch warning: {_e}")
+
+    for file_path, (tbl, pkey) in FILE_TO_TABLE.items():
+        if tbl == table and pkey == pk and os.path.exists(file_path):
+            try:
+                loc_df = pd.read_csv(file_path)
+                if not loc_df.empty and pk in loc_df.columns:
+                    loc_max = int(pd.to_numeric(loc_df[pk], errors="coerce").max() or 0)
+                    if loc_max > max_id:
+                        max_id = loc_max
+            except Exception:
+                pass
+    return max_id + 1
 
 
 def sb_new_id(table: str, pk: str):
@@ -2016,11 +2028,27 @@ def sb_insert_df(df: object, path: str) -> None:
     # Convert NaN → None (required for Supabase)
     records = df.where(pd.notna(df), None).to_dict(orient="records")
 
+    sb = get_sb()
+    inserted_data = []
     # Insert in chunks
     for i in range(0, len(records), 500):
         resp = sb.table(table).insert(records[i : i + 500]).execute()
         if not resp or getattr(resp, "data", None) is None:
             raise RuntimeError(f"{table}: insert failed")
+        if getattr(resp, "data", None):
+            inserted_data.extend(resp.data)
+
+    # Sync newly inserted records to local CSV file
+    if os.path.exists(path) and inserted_data:
+        try:
+            loc_df = pd.read_csv(path)
+            new_df = pd.DataFrame(inserted_data)
+            combined_df = pd.concat([loc_df, new_df], ignore_index=True)
+            if pk in combined_df.columns:
+                combined_df = combined_df.drop_duplicates(subset=[pk], keep="last")
+            combined_df.to_csv(path, index=False)
+        except Exception as _csv_err:
+            print(f"Warning: could not sync local CSV {path}: {_csv_err}")
 
     # Refresh app state
     invalidate_data_cache()
@@ -5211,7 +5239,15 @@ def save_daily_entries_payments_diff(
                     if abs(old_qty - qty) > 0.001 or abs(old_amt - amt) > 0.01 or abs(old_rate - rate) > 0.01:
                         to_update_entries.append((
                             primary_old["entry_id"],
-                            {"qty": round(qty, 4), "rate": round(rate, 4), "amount": amt}
+                            {
+                                "entry_id": int(primary_old["entry_id"]),
+                                "date": str(primary_old.get("date") or d_str),
+                                "retailer_id": int(primary_old.get("retailer_id") or rid),
+                                "category_id": int(primary_old.get("category_id") or cid),
+                                "qty": round(qty, 4),
+                                "rate": round(rate, 4),
+                                "amount": amt,
+                            }
                         ))
                     for extra in old_list[1:]:
                         to_delete_entry_ids.append(extra["entry_id"])
@@ -5242,7 +5278,14 @@ def save_daily_entries_payments_diff(
                     if abs(old_p_amt - pamt) > 0.01:
                         to_update_payments.append((
                             primary_old["payment_id"],
-                            {"amount": pamt}
+                            {
+                                "payment_id": int(primary_old["payment_id"]),
+                                "date": str(primary_old.get("date") or d_str),
+                                "retailer_id": int(primary_old.get("retailer_id") or rid),
+                                "payment_mode": str(primary_old.get("payment_mode") or m).strip().upper(),
+                                "amount": pamt,
+                                "note": str(primary_old.get("note", "") or ""),
+                            }
                         ))
                     for extra in old_p_list[1:]:
                         to_delete_payment_ids.append(extra["payment_id"])
@@ -5268,8 +5311,8 @@ def save_daily_entries_payments_diff(
     if to_update_entries:
         if sb is not None:
             try:
-                # Fast batch upsert on primary key
-                batch_e_upd = [{"entry_id": int(eid), **payload} for eid, payload in to_update_entries]
+                # Fast atomic batch upsert on primary key (all NOT-NULL columns present!)
+                batch_e_upd = [payload for _, payload in to_update_entries]
                 for i in range(0, len(batch_e_upd), 500):
                     sb.table("entries").upsert(batch_e_upd[i : i + 500], on_conflict="entry_id").execute()
             except Exception as e:
@@ -5296,8 +5339,8 @@ def save_daily_entries_payments_diff(
     if to_update_payments:
         if sb is not None:
             try:
-                # Fast batch upsert on primary key
-                batch_p_upd = [{"payment_id": int(pid), **payload} for pid, payload in to_update_payments]
+                # Fast atomic batch upsert on primary key (all NOT-NULL columns present!)
+                batch_p_upd = [payload for _, payload in to_update_payments]
                 for i in range(0, len(batch_p_upd), 500):
                     sb.table("payments").upsert(batch_p_upd[i : i + 500], on_conflict="payment_id").execute()
             except Exception as e:
@@ -12199,6 +12242,15 @@ elif menu == "💰 Price Management":
                 # Query max price_id from DB
                 max_res = sb.table("prices").select("price_id").order("price_id", desc=True).limit(1).execute()
                 max_pid = int(max_res.data[0]["price_id"]) if max_res and max_res.data else 0
+                if os.path.exists(PRICES_FILE):
+                    try:
+                        loc_p_chk = pd.read_csv(PRICES_FILE)
+                        if not loc_p_chk.empty and "price_id" in loc_p_chk.columns:
+                            loc_max = int(pd.to_numeric(loc_p_chk["price_id"], errors="coerce").max() or 0)
+                            if loc_max > max_pid:
+                                max_pid = loc_max
+                    except Exception:
+                        pass
 
                 # Query existing prices for these retailers & categories in ONE fast call
                 existing_prices = sb_fetch_where(
