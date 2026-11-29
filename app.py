@@ -9126,6 +9126,67 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
     if lock:
         st.info("⏳ Saving… please do not interact with the page.")
 
+    ag_custom_css = {
+        ".ag-row-focus .ag-cell:not(.ag-cell-focus)": {
+            "background-color": "#dbeafe !important",
+            "color": "#1e3a8a !important",
+        },
+        ".ag-row-focus .ag-cell[col-id='Retailer']": {
+            "background-color": "#bfdbfe !important",
+            "color": "#1e3a8a !important",
+            "font-weight": "900 !important",
+            "border-left": "4px solid #2563eb !important",
+        },
+        ".ag-row-focus .ag-cell[col-id='ID']": {
+            "background-color": "#bfdbfe !important",
+            "color": "#1e3a8a !important",
+            "font-weight": "900 !important",
+        },
+        ".ag-cell-focus": {
+            "background-color": "#fef08a !important",
+            "border": "2px solid #1e3a8a !important",
+            "color": "#0f172a !important",
+            "font-weight": "800 !important",
+        },
+        ".ag-row.ag-row-entered:not(.ag-row-focus) .ag-cell:not(.ag-cell-focus)": {
+            "background-color": "#ecfdf5 !important",
+            "color": "#064e3b !important",
+            "font-weight": "600 !important",
+        },
+        ".ag-row.ag-row-entered:not(.ag-row-focus) .ag-cell[col-id='Retailer']": {
+            "background-color": "#d1fae5 !important",
+            "color": "#065f46 !important",
+            "font-weight": "800 !important",
+            "border-left": "4px solid #10b981 !important",
+        },
+        ".ag-row.ag-row-entered:not(.ag-row-focus) .ag-cell[col-id='ID']": {
+            "background-color": "#d1fae5 !important",
+            "color": "#065f46 !important",
+            "font-weight": "800 !important",
+        },
+        ".ag-row.ag-row-entered.ag-row-focus .ag-cell:not(.ag-cell-focus)": {
+            "background-color": "#cffafe !important",
+            "color": "#0c4a6e !important",
+        },
+        ".ag-row.ag-row-entered.ag-row-focus .ag-cell[col-id='Retailer']": {
+            "background-color": "#a5f3fc !important",
+            "color": "#075985 !important",
+            "font-weight": "900 !important",
+            "border-left": "4px solid #0284c7 !important",
+        },
+        ".ag-row.ag-row-entered.ag-row-focus .ag-cell[col-id='ID']": {
+            "background-color": "#a5f3fc !important",
+            "color": "#075985 !important",
+            "font-weight": "900 !important",
+        },
+        ".ag-row:hover:not(.ag-row-focus) .ag-cell:not(.ag-cell-focus)": {
+            "background-color": "#f1f5f9 !important",
+        },
+        ".ag-row.ag-row-entered:hover:not(.ag-row-focus) .ag-cell:not(.ag-cell-focus)": {
+            "background-color": "#d1fae5 !important",
+        },
+    }
+
     # Active Entry Crosshair Indicator Banner for Retailers
     st.markdown(
         """
@@ -9136,10 +9197,27 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
             color: #0f172a !important;
             font-weight: 800 !important;
         }
-        .ag-theme-streamlit .ag-row-focus {
-            background-color: #eff6ff !important;
+        .ag-theme-streamlit .ag-row-focus .ag-cell:not(.ag-cell-focus) {
+            background-color: #dbeafe !important;
+            color: #1e3a8a !important;
         }
-        .ag-theme-streamlit .ag-row:hover {
+        .ag-theme-streamlit .ag-row-focus .ag-cell[col-id="Retailer"] {
+            background-color: #bfdbfe !important;
+            color: #1e3a8a !important;
+            font-weight: 900 !important;
+            border-left: 4px solid #2563eb !important;
+        }
+        .ag-theme-streamlit .ag-row.ag-row-entered:not(.ag-row-focus) .ag-cell:not(.ag-cell-focus) {
+            background-color: #ecfdf5 !important;
+            color: #064e3b !important;
+        }
+        .ag-theme-streamlit .ag-row.ag-row-entered:not(.ag-row-focus) .ag-cell[col-id="Retailer"] {
+            background-color: #d1fae5 !important;
+            color: #065f46 !important;
+            font-weight: 800 !important;
+            border-left: 4px solid #10b981 !important;
+        }
+        .ag-theme-streamlit .ag-row:hover:not(.ag-row-focus) .ag-cell:not(.ag-cell-focus) {
             background-color: #f8fafc !important;
         }
         </style>
@@ -9188,6 +9266,35 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
         }
         """)
 
+        numeric_cell_style = JsCode("""
+        function(params) {
+            var val = parseFloat(params.value);
+            if (!isNaN(val) && val > 0.0001) {
+                return {
+                    'fontWeight': '800',
+                    'color': '#064e3b',
+                    'backgroundColor': '#d1fae5'
+                };
+            }
+            if (!params || !params.data) return null;
+            var data = params.data;
+            var hasEntry = false;
+            for (var k in data) {
+                if (k !== 'ID' && k !== 'Retailer') {
+                    var v = parseFloat(data[k]);
+                    if (!isNaN(v) && v > 0.0001) { hasEntry = true; break; }
+                }
+            }
+            if (hasEntry) {
+                return {
+                    'backgroundColor': '#ecfdf5',
+                    'color': '#94a3b8'
+                };
+            }
+            return null;
+        }
+        """)
+
         for col in cat_col_names + pay_cols:
             if col in draft_df.columns:
                 gb.configure_column(
@@ -9195,6 +9302,7 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
                     editable=True,
                     valueParser="Number(newValue)",
                     cellEditor=numeric_editor,
+                    cellStyle=numeric_cell_style,
                 )
 
         gb.configure_default_column(
@@ -9205,14 +9313,64 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
             minWidth=60,
             singleClickEdit=True,
         )
-        gb.configure_column("ID", pinned="left", editable=False, width=80)
+
+        id_cell_style = JsCode("""
+        function(params) {
+            if (!params || !params.data) return null;
+            var data = params.data;
+            var hasEntry = false;
+            for (var k in data) {
+                if (k !== 'ID' && k !== 'Retailer') {
+                    var v = parseFloat(data[k]);
+                    if (!isNaN(v) && v > 0.0001) { hasEntry = true; break; }
+                }
+            }
+            if (hasEntry) {
+                return {
+                    'fontWeight': '800',
+                    'color': '#065f46',
+                    'backgroundColor': '#d1fae5'
+                };
+            }
+            return {'color': '#64748b'};
+        }
+        """)
+        gb.configure_column("ID", pinned="left", editable=False, width=80, cellStyle=id_cell_style)
+
+        retailer_cell_style = JsCode("""
+        function(params) {
+            if (!params || !params.data) return null;
+            var data = params.data;
+            var hasEntry = false;
+            for (var k in data) {
+                if (k !== 'ID' && k !== 'Retailer') {
+                    var v = parseFloat(data[k]);
+                    if (!isNaN(v) && v > 0.0001) { hasEntry = true; break; }
+                }
+            }
+            if (hasEntry) {
+                return {
+                    'fontWeight': '800',
+                    'color': '#065f46',
+                    'fontSize': '13.5px',
+                    'backgroundColor': '#d1fae5',
+                    'borderLeft': '4px solid #10b981'
+                };
+            }
+            return {
+                'fontWeight': '800',
+                'color': '#0f172a',
+                'fontSize': '13.5px'
+            };
+        }
+        """)
         gb.configure_column(
             "Retailer",
             pinned="left",
             editable=False,
             minWidth=220,
             maxWidth=350,
-            cellStyle={"fontWeight": "800", "color": "#0f172a", "fontSize": "13.5px"},
+            cellStyle=retailer_cell_style,
         )
 
         for col in draft_df.columns:
@@ -9232,6 +9390,46 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
         )
 
         grid_options = gb.build()
+        grid_options["rowClassRules"] = {
+            "ag-row-entered": JsCode("""
+            function(params) {
+                if (!params || !params.data) return false;
+                var data = params.data;
+                for (var k in data) {
+                    if (k !== 'ID' && k !== 'Retailer') {
+                        var v = parseFloat(data[k]);
+                        if (!isNaN(v) && v > 0.0001) return true;
+                    }
+                }
+                return false;
+            }
+            """),
+        }
+        grid_options["getRowStyle"] = JsCode("""
+        function(params) {
+            if (!params || !params.data) return null;
+            var data = params.data;
+            for (var k in data) {
+                if (k !== 'ID' && k !== 'Retailer') {
+                    var v = parseFloat(data[k]);
+                    if (!isNaN(v) && v > 0.0001) {
+                        return {
+                            'backgroundColor': '#ecfdf5',
+                            'fontWeight': '600'
+                        };
+                    }
+                }
+            }
+            return null;
+        }
+        """)
+        grid_options["onCellValueChanged"] = JsCode("""
+        function(params) {
+            if (params && params.node) {
+                params.api.redrawRows({ rowNodes: [params.node] });
+            }
+        }
+        """)
         grid_options["onFirstDataRendered"] = JsCode("""
         function(params) {
             setTimeout(function() {
@@ -9270,6 +9468,7 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
             fit_columns_on_grid_load=False,
             allow_unsafe_jscode=True,
             theme="streamlit",
+            custom_css=ag_custom_css,
             use_container_width=True,
         )
 
@@ -9645,25 +9844,75 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
             anom_info = flagged_retailer_map.get(rid_int) if is_anomaly else None
 
             is_total = str(row.get("Retailer", "")) == grand_label
+
+            # Check if this retailer has any milk delivered or payment entered today
+            has_milk_today = False
+            for c_cat in cat_cols_in_df:
+                try:
+                    c_v = float(pd.to_numeric(row.get(c_cat, 0), errors="coerce") or 0.0)
+                    if c_v > 0.0001:
+                        has_milk_today = True
+                        break
+                except Exception:
+                    pass
+            if not has_milk_today:
+                try:
+                    ts_v = float(pd.to_numeric(row.get("Today Sales ₹", 0), errors="coerce") or 0.0)
+                    if ts_v > 0.0001:
+                        has_milk_today = True
+                except Exception:
+                    pass
+
+            has_pay_today = False
+            for c_pay in pay_cols_in_df:
+                try:
+                    p_v = float(pd.to_numeric(row.get(c_pay, 0), errors="coerce") or 0.0)
+                    if p_v > 0.0001:
+                        has_pay_today = True
+                        break
+                except Exception:
+                    pass
+
+            has_entry_today = (has_milk_today or has_pay_today) and not is_total
+
             if is_total:
                 bg = "#0f172a"
                 fg = "#ffffff"
                 fw = "800"
+                row_tr_class = "tr-total"
             elif is_anomaly:
                 bg = "#fff1f2" if anom_info and anom_info.get("anomaly_type") == "CATEGORY_MISMATCH" else "#fffbeb"
                 fg = "#0f172a"
-                fw = "600"
+                fw = "700"
+                row_tr_class = "tr-anomaly"
+            elif has_entry_today:
+                bg = "#ecfdf5"  # Soft elegant emerald mint highlight for entered rows
+                fg = "#064e3b"  # Deep dark emerald text for maximum readability
+                fw = "700"
+                row_tr_class = "tr-entered"
             else:
                 bg = "#f8fafc" if i % 2 == 0 else "#ffffff"
-                fg = "#0f172a"
+                fg = "#475569"
                 fw = "500"
+                row_tr_class = "tr-empty"
 
             cells = ""
             for c in ordered_cols:
                 val = row.get(c, "")
                 display = str(val) if (is_total and c == "Retailer") else _fmt(c, val)
                 if not is_total and c == "Retailer" and rid_val:
-                    display = f"<span style='background:#e2e8f0; color:#1e293b; padding:1px 5px; border-radius:4px; font-size:11px; font-weight:800; margin-right:6px;'>#{rid_val}</span> {display}"
+                    if has_entry_today:
+                        display = (
+                            f"<span style='background:#10b981; color:#ffffff; padding:2px 7px; "
+                            f"border-radius:4px; font-size:11px; font-weight:800; margin-right:6px;'>#{rid_val} ✓</span>"
+                            f"<b style='color:#064e3b; font-size:12.5px;'>{display}</b>"
+                        )
+                    else:
+                        display = (
+                            f"<span style='background:#f1f5f9; color:#94a3b8; padding:1px 5px; "
+                            f"border-radius:4px; font-size:11px; font-weight:700; margin-right:6px;'>#{rid_val}</span>"
+                            f"<span style='color:#64748b;'>{display}</span>"
+                        )
                 if is_anomaly and anom_info and c == "Retailer":
                     b_type = anom_info.get("anomaly_type", "")
                     b_col = "#dc2626" if b_type == "CATEGORY_MISMATCH" else "#d97706"
@@ -9688,19 +9937,50 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
                     and anom_info.get("category_name", "").lower() in c.lower()
                 )
                 cell_extra = "background:#fecaca !important; color:#991b1b !important; font-weight:800 !important; border:1.5px solid #ef4444 !important;" if is_anom_cell else ""
-                sticky_td = f"position:-webkit-sticky; position:sticky; left:0; z-index:20; background:{bg} !important; box-shadow:2px 0 6px rgba(0,0,0,0.15); min-width:220px; max-width:260px; width:230px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" if c == "Retailer" else ""
+
+                if c == "Retailer":
+                    accent_border = "border-left:4px solid #10b981 !important;" if has_entry_today else ""
+                    sticky_td = (
+                        f"position:-webkit-sticky; position:sticky; left:0; z-index:20; "
+                        f"background:{bg} !important; box-shadow:2px 0 6px rgba(0,0,0,0.15); "
+                        f"min-width:220px; max-width:260px; width:230px; white-space:nowrap; "
+                        f"overflow:hidden; text-overflow:ellipsis; {accent_border}"
+                    )
+                else:
+                    sticky_td = ""
+
+                try:
+                    num_val = float(val)
+                except Exception:
+                    num_val = 0.0
+
+                cell_fg = fg
+                cell_fw = fw
+                cell_bg = bg
+                if has_entry_today and not is_anom_cell and not is_total:
+                    if num_val > 0.0001 and (c in cat_cols_in_df or c in pay_cols_in_df or c == "Today Sales ₹"):
+                        cell_bg = "#d1fae5"
+                        cell_fg = "#064e3b"
+                        cell_fw = "800"
 
                 cells += (
-                    f"<td style='padding:6px 8px; text-align:{align}; font-weight:{fw}; "
-                    f"border-bottom:1px solid {'#1e293b' if is_total else '#e2e8f0'}; {border_left} {sticky_td} {cell_extra}'>{display}</td>"
+                    f"<td style='padding:6px 8px; text-align:{align}; font-weight:{cell_fw}; "
+                    f"color:{cell_fg}; background:{cell_bg}; "
+                    f"border-bottom:1px solid {'#1e293b' if is_total else ('#a7f3d0' if has_entry_today else '#e2e8f0')}; "
+                    f"{border_left} {sticky_td} {cell_extra}'>{display}</td>"
                 )
-            rows_html += f"<tr style='background:{bg}; color:{fg};'>{cells}</tr>"
+            rows_html += f"<tr class='{row_tr_class}' style='background:{bg}; color:{fg};'>{cells}</tr>"
 
         return (
             f"<div style='max-width:100%; width:100%; box-sizing:border-box; overflow-x:auto; "
             f"-webkit-overflow-scrolling:touch; border-radius:10px; border:1px solid #cbd5e1; "
             f"box-shadow:0 4px 14px rgba(15,23,42,0.06); margin-bottom:16px; position:relative;'>"
-            f"<table style='width:100%; border-collapse:separate; border-spacing:0; font-size:12px; font-family:Inter,system-ui,sans-serif;'>"
+            f"<style>"
+            f".preview-grouped-table tr.tr-entered:hover td {{ background-color: #a7f3d0 !important; }}"
+            f".preview-grouped-table tr.tr-empty:hover td {{ background-color: #f1f5f9 !important; }}"
+            f".preview-grouped-table tr.tr-total:hover td {{ background-color: #0f172a !important; }}"
+            f"</style>"
+            f"<table class='preview-grouped-table' style='width:100%; border-collapse:separate; border-spacing:0; font-size:12px; font-family:Inter,system-ui,sans-serif;'>"
             f"<thead>"
             f"<tr>{top_header_row}</tr>"
             f"<tr>{sub_header_row}</tr>"
