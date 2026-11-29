@@ -8262,7 +8262,14 @@ if menu == "📊 Dashboard":
         for c in cat_names + ["TOTAL (L)"]:
             disp[c] = disp[c].apply(fmt_zero_dash)
         disp["Payment (₹)"] = disp["Payment (₹)"].apply(fmt_zero_dash)
-        st.dataframe(df_for_display(disp), use_container_width=True)
+        st.dataframe(
+            df_for_display(disp),
+            column_config={
+                "Retailer": st.column_config.TextColumn("Retailer", pinned=True, width="medium"),
+            },
+            hide_index=True,
+            use_container_width=True,
+        )
 
     # ---------------- Distributors table (daily) ----------------
     st.subheader("🚚 Distributors — Daily Summary")
@@ -8405,14 +8412,15 @@ if menu == "📊 Dashboard":
         ].sort_values("Purchase Amount (₹)", ascending=False)
 
         st.dataframe(
-            dsum.style.format(
-                {
-                    "Purchased (L)": "{:.2f}",
-                    "Purchase Amount (₹)": "₹{:.2f}",
-                    "Paid (₹)": "₹{:.2f}",
-                    "Outstanding (₹)": "₹{:.2f}",
-                }
-            ),
+            dsum,
+            column_config={
+                "Distributor": st.column_config.TextColumn("Distributor", pinned=True),
+                "Purchased (L)": st.column_config.NumberColumn("Purchased (L)", format="%.2f"),
+                "Purchase Amount (₹)": st.column_config.NumberColumn("Purchase Amount (₹)", format="₹%.2f"),
+                "Paid (₹)": st.column_config.NumberColumn("Paid (₹)", format="₹%.2f"),
+                "Outstanding (₹)": st.column_config.NumberColumn("Outstanding (₹)", format="₹%.2f"),
+            },
+            hide_index=True,
             use_container_width=True,
         )
 
@@ -9316,6 +9324,7 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
                     "Note": st.column_config.TextColumn("Note / Remarks"),
                 },
                 num_rows="dynamic",
+                hide_index=True,
                 use_container_width=True,
                 key=f"route_exp_editor_{ctx}",
             )
@@ -9421,6 +9430,7 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
                     "Note": st.column_config.TextColumn("Note / Remarks"),
                 },
                 num_rows="dynamic",
+                hide_index=True,
                 use_container_width=True,
                 key=f"general_exp_editor_{ctx}",
             )
@@ -9687,8 +9697,9 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
             rows_html += f"<tr style='background:{bg}; color:{fg};'>{cells}</tr>"
 
         return (
-            f"<div style='overflow-x:auto; border-radius:10px; border:1px solid #cbd5e1; "
-            f"box-shadow:0 4px 14px rgba(15,23,42,0.06); margin-bottom:16px;'>"
+            f"<div style='max-width:100%; width:100%; box-sizing:border-box; overflow-x:auto; "
+            f"-webkit-overflow-scrolling:touch; border-radius:10px; border:1px solid #cbd5e1; "
+            f"box-shadow:0 4px 14px rgba(15,23,42,0.06); margin-bottom:16px; position:relative;'>"
             f"<table style='width:100%; border-collapse:separate; border-spacing:0; font-size:12px; font-family:Inter,system-ui,sans-serif;'>"
             f"<thead>"
             f"<tr>{top_header_row}</tr>"
@@ -9773,7 +9784,7 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
             **{k: f"{v:.2f}" if v > 0 else "–" for k, v in cat_qty_totals.items()},
             "TOTAL": f"{grand_qty:.2f}",
         }
-        st.dataframe(df_for_display(pd.DataFrame([_tot_row])), use_container_width=True)
+        st.dataframe(df_for_display(pd.DataFrame([_tot_row])), hide_index=True, use_container_width=True)
 
     if pay_mode_totals_dict:
         _pay_row = {
@@ -9784,7 +9795,7 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
             },
             "TOTAL": _fmt_money(grand_pay),
         }
-        st.dataframe(df_for_display(pd.DataFrame([_pay_row])), use_container_width=True)
+        st.dataframe(df_for_display(pd.DataFrame([_pay_row])), hide_index=True, use_container_width=True)
 
     # ================== ROUTE EXPENSES & CASH RECONCILIATION ==================
     if posting_zone != "All Zones":
@@ -9896,7 +9907,18 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
         st.info("ℹ️ Select a specific route in 'Posting Zone' above to enter driver expenses and calculate live net cash handover.")
         all_day_exp = get_route_expenses_df(posting_date, "All Zones")
         if not all_day_exp.empty:
-            st.dataframe(all_day_exp[["zone", "category", "amount", "payment_mode", "note"]].style.format({"amount": "₹{:.2f}"}), use_container_width=True)
+            st.dataframe(
+                all_day_exp[["zone", "category", "amount", "payment_mode", "note"]],
+                column_config={
+                    "zone": st.column_config.TextColumn("Zone", width="small"),
+                    "category": st.column_config.TextColumn("Category"),
+                    "amount": st.column_config.NumberColumn("Amount (₹)", format="₹%.2f"),
+                    "payment_mode": st.column_config.TextColumn("Mode", width="small"),
+                    "note": st.column_config.TextColumn("Note"),
+                },
+                hide_index=True,
+                use_container_width=True,
+            )
     st.divider()
     st.subheader("📦 Distributor Daily Entry")
 
@@ -10227,7 +10249,7 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
                     _pay_df.drop(columns=["DID"]),
                     column_config={
                         "Distributor": st.column_config.TextColumn(
-                            "Distributor", disabled=True
+                            "Distributor", disabled=True, pinned=True
                         ),
                         "Previous Due ₹": st.column_config.NumberColumn(
                             "Previous Due ₹", disabled=True, format="₹%.2f"
@@ -10356,7 +10378,14 @@ elif menu in ("📝 Daily Entry", "📝 Daily Posting Sheet (Excel)"):
     with st.form(f"waste_form_{posting_date}", clear_on_submit=False):
         waste_edit = st.data_editor(
             waste_base[["Category", "Qty Wasted (L)", "Estimated Loss (₹)", "Reason"]],
+            column_config={
+                "Category": st.column_config.TextColumn("Category", disabled=True, pinned=True),
+                "Qty Wasted (L)": st.column_config.NumberColumn("Qty Wasted (L)", min_value=0.0, step=0.5, format="%.2f"),
+                "Estimated Loss (₹)": st.column_config.NumberColumn("Estimated Loss (₹)", min_value=0.0, step=50.0, format="₹%.2f"),
+                "Reason": st.column_config.TextColumn("Reason"),
+            },
             num_rows="fixed",
+            hide_index=True,
             use_container_width=True,
             key=f"waste_editor_{posting_date}",
         )
@@ -10953,10 +10982,15 @@ th {{ background: #0f172a; color: #fff; }}
             st.divider()
             st.subheader(f"📊 मासिक हजेरी व पगार हिशोब — {dict(MONTH_NAMES)[sel_month]} {sel_year}")
             st.dataframe(
-                summary_df.style.format({
-                    "एकूण हजर दिवस": "{:.1f}",
-                    "अंतिम पगार (₹)": "₹{:,.2f}",
-                }),
+                summary_df,
+                column_config={
+                    "Worker ID": st.column_config.NumberColumn("ID", pinned=True, width="small"),
+                    "कामगार नाव": st.column_config.TextColumn("कामगार नाव", pinned=True, width="medium"),
+                    "एकूण हजर दिवस": st.column_config.NumberColumn("एकूण हजर दिवस", format="%.1f"),
+                    "लागू दर (₹)": st.column_config.NumberColumn("लागू दर (₹)", format="₹%.2f"),
+                    "अंतिम पगार (₹)": st.column_config.NumberColumn("अंतिम पगार (₹)", format="₹%.2f"),
+                },
+                hide_index=True,
                 use_container_width=True,
             )
 
@@ -10979,8 +11013,8 @@ th {{ background: #0f172a; color: #fff; }}
                 disp_workers["name"] = disp_workers["name"].astype(str)
 
                 w_col_configs = {
-                    "worker_id": st.column_config.NumberColumn("ID", disabled=True, width="small"),
-                    "name": st.column_config.TextColumn("कामगाराचे नाव (Name)*", required=True, width="medium"),
+                    "worker_id": st.column_config.NumberColumn("ID", disabled=True, pinned=True, width="small"),
+                    "name": st.column_config.TextColumn("कामगाराचे नाव (Name)*", required=True, pinned=True, width="medium"),
                     "role": st.column_config.SelectboxColumn(
                         "पद / काम (Role)",
                         options=["Driver", "Helper", "Dairy Staff", "Collection Boy", "Counter Staff", "Manager"],
@@ -11136,7 +11170,12 @@ th {{ background: #0f172a; color: #fff; }}
                         "base_rate": "नवीन दर (₹)",
                         "salary_type": "प्रकार",
                         "notes": "टीप",
-                    }).style.format({"नवीन दर (₹)": "₹{:,.2f}"}),
+                    }),
+                    column_config={
+                        "कामगार नाव": st.column_config.TextColumn("कामगार नाव", pinned=True),
+                        "नवीन दर (₹)": st.column_config.NumberColumn("नवीन दर (₹)", format="₹%.2f"),
+                    },
+                    hide_index=True,
                     use_container_width=True,
                 )
 
@@ -11448,7 +11487,15 @@ elif menu == "📅 Date + Zone View":
         )
 
         st.subheader("🥛 Retailer × Category (Liters)")
-        st.dataframe(df_for_display(display), use_container_width=True)
+        disp_reset = display.reset_index().rename(columns={"index": "Retailer"})
+        st.dataframe(
+            df_for_display(disp_reset),
+            column_config={
+                "Retailer": st.column_config.TextColumn("Retailer", pinned=True, width="medium"),
+            },
+            hide_index=True,
+            use_container_width=True,
+        )
 
     p_day = _day_payments_for_zone(view_date, view_zone)
     st.subheader("💳 Payments (This Date + Zone)")
@@ -11462,6 +11509,11 @@ elif menu == "📅 Date + Zone View":
 
         st.dataframe(
             pv[["date", "zone", "Retailer", "amount", "payment_mode", "note"]],
+            column_config={
+                "Retailer": st.column_config.TextColumn("Retailer", pinned=True, width="medium"),
+                "amount": st.column_config.NumberColumn("Amount (₹)", format="₹%.2f"),
+            },
+            hide_index=True,
             use_container_width=True,
         )
 
@@ -11474,7 +11526,13 @@ elif menu == "📅 Date + Zone View":
 
         st.subheader("💳 Payment Totals by Mode")
         st.dataframe(
-            mode_totals.style.format({"Total (₹)": "₹{:.2f}"}), use_container_width=True
+            mode_totals,
+            column_config={
+                "Mode": st.column_config.TextColumn("Mode", pinned=True),
+                "Total (₹)": st.column_config.NumberColumn("Total (₹)", format="₹%.2f"),
+            },
+            hide_index=True,
+            use_container_width=True,
         )
 
 # ============================================================
@@ -11504,7 +11562,14 @@ elif menu == "📍 Zone-wise Summary":
             grand[c] = float(pivot[c].sum())
         display = pd.concat([display, pd.DataFrame([grand])], ignore_index=True)
 
-        st.dataframe(df_for_display(display), use_container_width=True)
+        st.dataframe(
+            df_for_display(display),
+            column_config={
+                "Zone": st.column_config.TextColumn("Zone", pinned=True, width="medium"),
+            },
+            hide_index=True,
+            use_container_width=True,
+        )
 
     st.subheader("💳 Payments Collected — Totals by Mode (Zone-aware)")
     p_day = _day_payments_for_zone(s_date, "All Zones")
@@ -11534,12 +11599,24 @@ elif menu == "📍 Zone-wise Summary":
 
         st.caption("Overall totals (all zones combined):")
         st.dataframe(
-            mode_totals.style.format({"Total (₹)": "₹{:.2f}"}), use_container_width=True
+            mode_totals,
+            column_config={
+                "Mode": st.column_config.TextColumn("Mode", pinned=True),
+                "Total (₹)": st.column_config.NumberColumn("Total (₹)", format="₹%.2f"),
+            },
+            hide_index=True,
+            use_container_width=True,
         )
 
         st.caption("Zone-wise totals by mode:")
         st.dataframe(
-            mode_zone.style.format({"Total (₹)": "₹{:.2f}"}), use_container_width=True
+            mode_zone,
+            column_config={
+                "Zone": st.column_config.TextColumn("Zone", pinned=True),
+                "Total (₹)": st.column_config.NumberColumn("Total (₹)", format="₹%.2f"),
+            },
+            hide_index=True,
+            use_container_width=True,
         )
 
 # ============================================================
@@ -11582,6 +11659,15 @@ elif menu == "✏️ Edit (Single Entry)":
                 "amount",
             ]
         ],
+        column_config={
+            "entry_id": st.column_config.NumberColumn("Entry ID", pinned=True, width="small"),
+            "date": st.column_config.TextColumn("Date", pinned=True, width="small"),
+            "Retailer": st.column_config.TextColumn("Retailer", width="medium"),
+            "qty": st.column_config.NumberColumn("Qty (L)", format="%.2f"),
+            "rate": st.column_config.NumberColumn("Rate (₹)", format="₹%.2f"),
+            "amount": st.column_config.NumberColumn("Amount (₹)", format="₹%.2f"),
+        },
+        hide_index=True,
         use_container_width=True,
     )
 
@@ -11686,7 +11772,17 @@ elif menu == "🥛 Milk Categories" or (menu == "⚙️ Master Setup" and setup_
         if categories.empty:
             st.info("No categories yet.")
         else:
-            st.dataframe(categories, use_container_width=True)
+            st.dataframe(
+                categories,
+                column_config={
+                    "category_id": st.column_config.NumberColumn("ID", pinned=True, width="small"),
+                    "name": st.column_config.TextColumn("Category Name", pinned=True, width="medium"),
+                    "default_price": st.column_config.NumberColumn("Default Price (₹/L)", format="₹%.2f"),
+                    "is_active": st.column_config.CheckboxColumn("Active"),
+                },
+                hide_index=True,
+                use_container_width=True,
+            )
 
             edit_cat = st.selectbox(
                 "Select category to edit",
@@ -11832,7 +11928,17 @@ elif menu == "🏪 Retailers" or (menu == "⚙️ Master Setup" and setup_menu =
         if retailers.empty:
             st.info("No retailers yet.")
         else:
-            st.dataframe(retailers, use_container_width=True)
+            st.dataframe(
+                retailers,
+                column_config={
+                    "retailer_id": st.column_config.NumberColumn("ID", pinned=True, width="small"),
+                    "name": st.column_config.TextColumn("Retailer Name", pinned=True, width="medium"),
+                    "zone": st.column_config.TextColumn("Route / Zone"),
+                    "is_active": st.column_config.CheckboxColumn("Active"),
+                },
+                hide_index=True,
+                use_container_width=True,
+            )
 
             edit_ret = st.selectbox(
                 "Select retailer to edit",
@@ -12144,7 +12250,7 @@ elif menu == "💰 Price Management":
         c_tick1, c_tick2 = st.columns([2.5, 1.5], vertical_alignment="center")
         with c_tick1:
             apply_to_future = st.checkbox(
-                "✅ पुढील सर्व तारखांसाठी हा दर कायम लागू करा (Apply price to ALL further dates onwards)",
+                "पुढील सर्व तारखांसाठी हा दर कायम लागू करा (Apply price to ALL further dates onwards)",
                 value=True,
                 key=f"price_tick_future_{eff_date}_{selected_route}",
                 help="Checked (✓): या तारखेपासून पुढील सर्व दिवसांच्या डिलिव्हरीसाठी हा नवीन दर कायम राहील (Applies to this date and all future dates).\nUnchecked: फक्त याच एका दिवसासाठी हा दर लागू राहील; दुसऱ्या दिवसापासून आपोआप जुना नेहमीचा दर सुरू राहील (Single-day only).",
@@ -12436,13 +12542,29 @@ elif menu == "📒 Ledger":
     display = pd.concat([display, pd.DataFrame([grand_disp], index=["GRAND TOTAL"])])
 
     st.subheader("🥛 Retailer × Category Grid (Liters)")
-    st.dataframe(df_for_display(display), use_container_width=True)
+    disp_reset = display.reset_index().rename(columns={"index": "Retailer"})
+    st.dataframe(
+        df_for_display(disp_reset),
+        column_config={
+            "Retailer": st.column_config.TextColumn("Retailer", pinned=True, width="medium"),
+        },
+        hide_index=True,
+        use_container_width=True,
+    )
 
     st.subheader("📌 Category Totals (Liters)")
     cat_totals = pivot.sum(axis=0).reset_index()
     cat_totals.columns = ["Category", "Total (L)"]
     cat_totals = cat_totals.sort_values("Total (L)", ascending=False)
-    st.dataframe(cat_totals, use_container_width=True)
+    st.dataframe(
+        cat_totals,
+        column_config={
+            "Category": st.column_config.TextColumn("Category", pinned=True),
+            "Total (L)": st.column_config.NumberColumn("Total (L)", format="%.2f"),
+        },
+        hide_index=True,
+        use_container_width=True,
+    )
 
 # ============================================================
 # PAGE: 🔍 FILTERS & REPORTS
@@ -12534,6 +12656,14 @@ elif menu == "🔍 Filters & Reports":
             result_view[
                 ["date", "zone", "Retailer", "Category", "qty", "rate", "amount"]
             ],
+            column_config={
+                "date": st.column_config.TextColumn("Date", pinned=True, width="small"),
+                "Retailer": st.column_config.TextColumn("Retailer", width="medium"),
+                "qty": st.column_config.NumberColumn("Qty (L)", format="%.2f"),
+                "rate": st.column_config.NumberColumn("Rate (₹)", format="₹%.2f"),
+                "amount": st.column_config.NumberColumn("Amount (₹)", format="₹%.2f"),
+            },
+            hide_index=True,
             use_container_width=True,
         )
 
@@ -12570,7 +12700,15 @@ elif menu == "🚚 Distributors" or (menu == "⚙️ Master Setup" and setup_men
         if distributors.empty:
             st.info("No distributors yet.")
         else:
-            st.dataframe(df_for_display(distributors), use_container_width=True)
+            st.dataframe(
+                df_for_display(distributors),
+                column_config={
+                    "distributor_id": st.column_config.NumberColumn("ID", pinned=True, width="small"),
+                    "name": st.column_config.TextColumn("Distributor Name", pinned=True, width="medium"),
+                },
+                hide_index=True,
+                use_container_width=True,
+            )
 
             edit_dis = st.selectbox(
                 "Select distributor", distributors["name"].tolist(), key="dist_edit_sel"
@@ -12947,7 +13085,7 @@ elif menu == "📒 Distributor Ledger":
         tot_df["GRAND TOTAL (L)"] = tot_df["GRAND TOTAL (L)"].apply(
             lambda x: f"{float(x):.2f}"
         )
-        st.dataframe(df_for_display(tot_df), use_container_width=True)
+        st.dataframe(df_for_display(tot_df), hide_index=True, use_container_width=True)
 
     st.subheader("💳 Payment Mode Totals (Period)")
     pm = distributor_pay_mode_totals(did, start_day, end_day)
@@ -12955,7 +13093,13 @@ elif menu == "📒 Distributor Ledger":
         st.info("No payments in this period.")
     else:
         st.dataframe(
-            pm.style.format({"Total (₹)": "₹{:.2f}"}), use_container_width=True
+            pm,
+            column_config={
+                "Mode": st.column_config.TextColumn("Mode", pinned=True),
+                "Total (₹)": st.column_config.NumberColumn("Total (₹)", format="₹%.2f"),
+            },
+            hide_index=True,
+            use_container_width=True,
         )
 
 
@@ -13145,7 +13289,7 @@ elif menu == "🧾 Distributor Bill" or (menu == "🧾 Bills & Statements" and b
         tot_df["GRAND TOTAL (L)"] = tot_df["GRAND TOTAL (L)"].apply(
             lambda x: f"{float(x):.2f}"
         )
-        st.dataframe(df_for_display(tot_df), use_container_width=True)
+        st.dataframe(df_for_display(tot_df), hide_index=True, use_container_width=True)
 
     html = build_distributor_bill_html(drow, start_day, end_day, grid, pm, cat_names, opening_due=opening_due)
 
@@ -13247,7 +13391,18 @@ elif menu == "💼 Expenses":
                 ]
             ].sort_values(["date", "expense_id"], ascending=[False, False])
             st.dataframe(
-                view.style.format({"amount": "₹{:.2f}"}), use_container_width=True
+                view,
+                column_config={
+                    "expense_id": st.column_config.NumberColumn("Expense ID", pinned=True, width="small"),
+                    "date": st.column_config.TextColumn("Date", pinned=True, width="small"),
+                    "zone": st.column_config.TextColumn("Zone", width="small"),
+                    "category": st.column_config.TextColumn("Category"),
+                    "amount": st.column_config.NumberColumn("Amount (₹)", format="₹%.2f"),
+                    "payment_mode": st.column_config.TextColumn("Mode", width="small"),
+                    "paid": st.column_config.CheckboxColumn("Paid"),
+                },
+                hide_index=True,
+                use_container_width=True,
             )
 
             st.divider()
@@ -13557,14 +13712,19 @@ elif menu == "🧾 Retailers Bill" or (menu == "🧾 Bills & Statements" and bil
         tot_df["GRAND TOTAL (L)"] = tot_df["GRAND TOTAL (L)"].apply(
             lambda x: f"{float(x):.2f}"
         )
-        st.dataframe(df_for_display(tot_df), use_container_width=True)
+        st.dataframe(df_for_display(tot_df), hide_index=True, use_container_width=True)
 
     st.subheader("💳 Payment Mode Totals (Period)")
     if pay_mode_totals.empty:
         st.info("No payments in this period.")
     else:
         st.dataframe(
-            pay_mode_totals.style.format({"Total (₹)": "₹{:.2f}"}),
+            pay_mode_totals,
+            column_config={
+                "Mode": st.column_config.TextColumn("Mode", pinned=True),
+                "Total (₹)": st.column_config.NumberColumn("Total (₹)", format="₹%.2f"),
+            },
+            hide_index=True,
             use_container_width=True,
         )
 
@@ -14034,7 +14194,7 @@ elif menu == "🧾 Retailers Bill" or (menu == "🧾 Bills & Statements" and bil
                 c_tick1, c_tick2 = st.columns([2.5, 1.5], vertical_alignment="center")
                 with c_tick1:
                     apply_to_future = st.checkbox(
-                        "✅ पुढील सर्व तारखांसाठी हा दर कायम लागू करा (Apply changed price to ALL further dates onwards)",
+                        "पुढील सर्व तारखांसाठी हा दर कायम लागू करा (Apply changed price to ALL further dates onwards)",
                         value=True,
                         key=f"single_r_price_tick_{rid}_{rate_start_day}_{rate_end_day}",
                         help="Checked (✓): बदललेला दर त्या तारखेपासून पुढील सर्व दिवसांसाठी कायम राहील (Applies from each changed date to all future dates).\nUnchecked: फक्त त्याच एका दिवसासाठी हा दर लागू राहील; दुसऱ्या दिवसापासून आपोआप जुना नेहमीचा दर सुरू राहील (Single-day only).",
@@ -14331,5 +14491,5 @@ elif menu == "🛡️ Data Health & Backup":
         )
         for title, df in issues:
             st.subheader(title)
-            st.dataframe(df, use_container_width=True)
+            st.dataframe(df, hide_index=True, use_container_width=True)
             st.divider()
