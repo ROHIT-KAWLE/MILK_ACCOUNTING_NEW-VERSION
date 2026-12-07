@@ -1143,6 +1143,36 @@ def _safe_dt(s):
     return pd.to_datetime(s, errors="coerce")
 
 
+def _safe_num(val, default: float = 0.0) -> float:
+    """Safely converts scalar cell value to float; treats None/NaN/empty/invalid as default."""
+    try:
+        v = pd.to_numeric(val, errors="coerce")
+        if v is None or pd.isna(v):
+            return float(default)
+        return float(v)
+    except Exception:
+        return float(default)
+
+
+def _parse_bill_date(val) -> date:
+    """Parses ISO YYYY-MM-DD, DD/MM/YYYY, or date/Timestamp without flipping ISO month & day."""
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    s = str(val or "").strip()
+    if not s:
+        raise ValueError("Empty date value")
+    # ISO YYYY-MM-DD (must NEVER be passed with dayfirst=True)
+    if len(s) >= 10 and s[4] == "-" and s[7] == "-":
+        return datetime.strptime(s[:10], "%Y-%m-%d").date()
+    # Display DD/MM/YYYY
+    if len(s) >= 10 and s[2] == "/" and s[5] == "/":
+        return datetime.strptime(s[:10], "%d/%m/%Y").date()
+    parsed = pd.to_datetime(s, errors="raise")
+    return parsed.date()
+
+
 # ============================================================
 # ENTRIES VIEW BUILDER
 # ============================================================
@@ -4861,11 +4891,8 @@ def save_retailer_rate_changes_batch(
                 })
 
     # High-speed batch upsert prices
-    try:
-        for i in range(0, len(price_upsert_rows), 500):
-            sb.table("prices").upsert(price_upsert_rows[i : i + 500], on_conflict="price_id").execute()
-    except Exception as _sb_p_err:
-        print("Supabase price upsert non-fatal error:", _sb_p_err)
+    for i in range(0, len(price_upsert_rows), 500):
+        sb.table("prices").upsert(price_upsert_rows[i : i + 500], on_conflict="price_id").execute()
 
     try:
         if os.path.exists(PRICES_FILE):
@@ -4882,77 +4909,80 @@ def save_retailer_rate_changes_batch(
     except Exception as _csv_p_err:
         print("CSV price sync non-fatal error:", _csv_p_err)
 
-    # Temporary price index for fast recalculation
+    # Temporary price index for fast recalculation (combine live DB prices + local CSV + newly upserted prices)
     temp_prices_list = []
-    if os.path.exists(PRICES_FILE):
+    if "prices" in globals() and isinstance(globals()["prices"], pd.DataFrame) and not globals()["prices"].empty:
+        temp_prices_list.append(globals()["prices"].copy())
+    elif os.path.exists(PRICES_FILE):
         try:
             temp_prices_list.append(pd.read_csv(PRICES_FILE))
         except Exception:
             pass
-    temp_prices_df = pd.concat(temp_prices_list + [pd.DataFrame(price_upsert_rows)], ignore_index=True) if temp_prices_list else pd.DataFrame(price_upsert_rows)
+    temp_prices_df = (
+        pd.concat(temp_prices_list + [pd.DataFrame(price_upsert_rows)], ignore_index=True)
+        if temp_prices_list
+        else pd.DataFrame(price_upsert_rows)
+    )
+    if not temp_prices_df.empty and {"retailer_id", "category_id", "effective_date"}.issubset(temp_prices_df.columns):
+        temp_prices_df = temp_prices_df.drop_duplicates(
+            subset=["retailer_id", "category_id", "effective_date"], keep="last"
+        )
     temp_price_idx = FastPriceIndex(temp_prices_df, categories)
 
     recalc_count = 0
-    try:
-        min_eff_d = min(changed_dates_set)
-        min_eff_str = str(min_eff_d)
+    min_eff_d = min(changed_dates_set)
+    min_eff_str = str(min_eff_d)
 
-        date_filters = [("date", "in", [str(d) for d in changed_dates_set])] if not apply_to_future else [("date", "gte", min_eff_str)]
-        entries_query_filters = [("retailer_id", "eq", rid), ("category_id", "in", all_cids)] + date_filters
-        affected_entries = sb_fetch_where(
-            "entries",
-            cols="entry_id,retailer_id,category_id,date,qty,rate,amount",
-            filters=entries_query_filters,
-        )
-        entries_to_upsert = []
+    date_filters = [("date", "in", [str(d) for d in changed_dates_set])] if not apply_to_future else [("date", "gte", min_eff_str)]
+    entries_query_filters = [("retailer_id", "eq", rid), ("category_id", "in", all_cids)] + date_filters
+    affected_entries = sb_fetch_where(
+        "entries",
+        cols="entry_id,retailer_id,category_id,date,qty,rate,amount",
+        filters=entries_query_filters,
+    )
+    entries_to_upsert = []
 
-        for erow in (affected_entries or []):
-            c_id = int(erow["category_id"])
-            e_dt_str = str(erow["date"])
-            e_dt = pd.to_datetime(e_dt_str).date()
-            new_rate = temp_price_idx.get_price(rid, c_id, e_dt)
+    for erow in (affected_entries or []):
+        c_id = int(erow["category_id"])
+        e_dt_str = str(erow["date"])
+        e_dt = _parse_bill_date(e_dt_str)
+        new_rate = temp_price_idx.get_price(rid, c_id, e_dt)
 
-            if new_rate is not None and new_rate > 0:
-                old_rate = float(erow.get("rate") or 0.0)
-                if abs(new_rate - old_rate) > 0.001:
-                    qty = float(erow.get("qty") or 0.0)
-                    new_amt = round(qty * new_rate, 2)
-                    erow_upd = {
-                        "entry_id": int(erow["entry_id"]),
-                        "retailer_id": rid,
-                        "category_id": c_id,
-                        "date": e_dt_str,
-                        "qty": qty,
-                        "rate": round(new_rate, 4),
-                        "amount": new_amt,
-                    }
-                    entries_to_upsert.append(erow_upd)
+        if new_rate is not None and new_rate > 0:
+            old_rate = float(erow.get("rate") or 0.0)
+            if abs(new_rate - old_rate) > 0.001:
+                qty = float(erow.get("qty") or 0.0)
+                new_amt = round(qty * new_rate, 2)
+                erow_upd = {
+                    "entry_id": int(erow["entry_id"]),
+                    "retailer_id": rid,
+                    "category_id": c_id,
+                    "date": e_dt_str,
+                    "qty": qty,
+                    "rate": round(new_rate, 4),
+                    "amount": new_amt,
+                }
+                entries_to_upsert.append(erow_upd)
 
-        if entries_to_upsert:
-            try:
-                for i in range(0, len(entries_to_upsert), 500):
-                    sb.table("entries").upsert(entries_to_upsert[i : i + 500], on_conflict="entry_id").execute()
-            except Exception as _sb_e_err:
-                print("Supabase entries upsert non-fatal:", _sb_e_err)
+    if entries_to_upsert:
+        for i in range(0, len(entries_to_upsert), 500):
+            sb.table("entries").upsert(entries_to_upsert[i : i + 500], on_conflict="entry_id").execute()
 
-            recalc_count = len(entries_to_upsert)
+        recalc_count = len(entries_to_upsert)
 
-        if os.path.exists(ENTRIES_FILE):
-            try:
-                loc_entries = pd.read_csv(ENTRIES_FILE)
-                if not loc_entries.empty:
-                    for erow_upd in entries_to_upsert:
-                        eid = erow_upd["entry_id"]
-                        e_mask = loc_entries["entry_id"].astype(int) == eid if "entry_id" in loc_entries.columns else pd.Series([False]*len(loc_entries))
-                        if e_mask.any():
-                            loc_entries.loc[e_mask, "rate"] = erow_upd["rate"]
-                            loc_entries.loc[e_mask, "amount"] = erow_upd["amount"]
-                    loc_entries.to_csv(ENTRIES_FILE, index=False)
-            except Exception as _csv_e_err:
-                print("Local entries sync non-fatal error:", _csv_e_err)
-
-    except Exception as _ex:
-        print(f"Retroactive recalculation error: {_ex}")
+    if entries_to_upsert and os.path.exists(ENTRIES_FILE):
+        try:
+            loc_entries = pd.read_csv(ENTRIES_FILE)
+            if not loc_entries.empty:
+                for erow_upd in entries_to_upsert:
+                    eid = erow_upd["entry_id"]
+                    e_mask = loc_entries["entry_id"].astype(int) == eid if "entry_id" in loc_entries.columns else pd.Series([False]*len(loc_entries))
+                    if e_mask.any():
+                        loc_entries.loc[e_mask, "rate"] = erow_upd["rate"]
+                        loc_entries.loc[e_mask, "amount"] = erow_upd["amount"]
+                loc_entries.to_csv(ENTRIES_FILE, index=False)
+        except Exception as _csv_e_err:
+            print("Local entries sync non-fatal error:", _csv_e_err)
 
     invalidate_data_cache()
     return {
@@ -5129,7 +5159,7 @@ def save_daily_entries_payments_diff(
         except Exception:
             sb = None
 
-    d_obj = pd.to_datetime(d).date() if not isinstance(d, date) else d
+    d_obj = _parse_bill_date(d)
     d_str = str(d_obj)
     affected_rids = [int(r) for r in affected_rids if r is not None]
     if not affected_rids:
@@ -5142,29 +5172,26 @@ def save_daily_entries_payments_diff(
     # Fetch existing records for this day and these retailers
     old_entries = []
     old_payments = []
-    try:
-        if USE_SERVER_FILTERS and sb is not None:
-            old_entries = sb_fetch_where(
-                "entries",
-                cols="*",
-                filters=[("date", "eq", d_str), ("retailer_id", "in", affected_rids)],
-            )
-            old_payments = sb_fetch_where(
-                "payments",
-                cols="*",
-                filters=[("date", "eq", d_str), ("retailer_id", "in", affected_rids)],
-            )
-        else:
-            if "entries" in globals() and isinstance(globals()["entries"], pd.DataFrame):
-                edf = globals()["entries"]
-                edf = edf[(edf["retailer_id"].astype(int).isin(affected_rids)) & (edf["date"].astype(str) == d_str)]
-                old_entries = edf.to_dict(orient="records")
-            if "payments" in globals() and isinstance(globals()["payments"], pd.DataFrame):
-                pdf = globals()["payments"]
-                pdf = pdf[(pdf["retailer_id"].astype(int).isin(affected_rids)) & (pdf["date"].astype(str) == d_str)]
-                old_payments = pdf.to_dict(orient="records")
-    except Exception as _fe:
-        print(f"Error fetching existing records for diff save: {_fe}")
+    if USE_SERVER_FILTERS and sb is not None:
+        old_entries = sb_fetch_where(
+            "entries",
+            cols="*",
+            filters=[("date", "eq", d_str), ("retailer_id", "in", affected_rids)],
+        )
+        old_payments = sb_fetch_where(
+            "payments",
+            cols="*",
+            filters=[("date", "eq", d_str), ("retailer_id", "in", affected_rids)],
+        )
+    else:
+        if "entries" in globals() and isinstance(globals()["entries"], pd.DataFrame):
+            edf = globals()["entries"]
+            edf = edf[(edf["retailer_id"].astype(int).isin(affected_rids)) & (edf["date"].astype(str) == d_str)]
+            old_entries = edf.to_dict(orient="records")
+        if "payments" in globals() and isinstance(globals()["payments"], pd.DataFrame):
+            pdf = globals()["payments"]
+            pdf = pdf[(pdf["retailer_id"].astype(int).isin(affected_rids)) & (pdf["date"].astype(str) == d_str)]
+            old_payments = pdf.to_dict(orient="records")
 
     # Index existing records by (rid, cid) and (rid, mode)
     existing_entries = {}
@@ -5217,7 +5244,7 @@ def save_daily_entries_payments_diff(
 
         # Check entries for each category
         for col, cid in col_to_cid.items():
-            qty = float(pd.to_numeric(row.get(col, 0.0), errors="coerce") or 0.0)
+            qty = _safe_num(row.get(col, 0.0), 0.0)
             key = (rid, cid)
             old_list = existing_entries.get(key, [])
 
@@ -5266,7 +5293,7 @@ def save_daily_entries_payments_diff(
 
         # Check payments for each mode
         for m in PAYMENT_MODES:
-            pamt = float(pd.to_numeric(row.get(f"{m} ₹", 0.0), errors="coerce") or 0.0)
+            pamt = _safe_num(row.get(f"{m} ₹", 0.0), 0.0)
             pamt = round(pamt, 2)
             key = (rid, m.strip().upper())
             old_p_list = existing_payments.get(key, [])
@@ -5318,10 +5345,7 @@ def save_daily_entries_payments_diff(
             except Exception as e:
                 print(f"Batch update entries error, falling back: {e}")
                 for eid, payload in to_update_entries:
-                    try:
-                        sb.table("entries").update(payload).eq("entry_id", int(eid)).execute()
-                    except Exception as e2:
-                        print(f"Update entry {eid} error: {e2}")
+                    sb.table("entries").update(payload).eq("entry_id", int(eid)).execute()
 
         if os.path.exists(ENTRIES_FILE):
             try:
@@ -5346,10 +5370,7 @@ def save_daily_entries_payments_diff(
             except Exception as e:
                 print(f"Batch update payments error, falling back: {e}")
                 for pid, payload in to_update_payments:
-                    try:
-                        sb.table("payments").update(payload).eq("payment_id", int(pid)).execute()
-                    except Exception as e2:
-                        print(f"Update payment {pid} error: {e2}")
+                    sb.table("payments").update(payload).eq("payment_id", int(pid)).execute()
 
         if os.path.exists(PAYMENTS_FILE):
             try:
@@ -12590,8 +12611,8 @@ elif menu == "💰 Price Management":
             for _, c in category_list.iterrows():
                 cid = int(c["category_id"])
                 col = c["name"]
-                new_p = round(float(pd.to_numeric(row.get(col, 0.0), errors="coerce") or 0.0), 2)
-                old_p = round(float(get_price_for_date(rid, cid, eff_date) or c.get("default_price", 0.0) or 0.0), 2)
+                new_p = round(_safe_num(row.get(col, 0.0), 0.0), 2)
+                old_p = round(_safe_num(get_price_for_date(rid, cid, eff_date) or c.get("default_price", 0.0), 0.0), 2)
                 if new_p > 0 and abs(new_p - old_p) > 0.001:
                     changed_items.append({
                         "retailer_id": rid,
@@ -14308,8 +14329,8 @@ elif menu == "🧾 Retailers Bill" or (menu == "🧾 Bills & Statements" and bil
                     has_diff = True
                 else:
                     for c in check_cols:
-                        v_new = float(pd.to_numeric(new_row.get(c, 0.0), errors="coerce") or 0.0)
-                        v_orig = float(pd.to_numeric(orig_row.get(c, 0.0), errors="coerce") or 0.0)
+                        v_new = _safe_num(new_row.get(c, 0.0), 0.0)
+                        v_orig = _safe_num(orig_row.get(c, 0.0), 0.0)
                         if abs(v_new - v_orig) > 1e-5:
                             has_diff = True
                             break
@@ -14333,20 +14354,23 @@ elif menu == "🧾 Retailers Bill" or (menu == "🧾 Bills & Statements" and bil
                 """, unsafe_allow_html=True)
                 total_e_upd, total_e_ins, total_e_del = 0, 0, 0
                 total_p_upd, total_p_ins, total_p_del = 0, 0, 0
+                save_ok = False
+                save_err_msg = None
 
                 try:
                     for idx_val, day_row in changed_rows:
                         d_val_str = str(day_row.get("Date", "") or "")
-                        if not d_val_str and isinstance(idx_val, int) and idx_val < len(single_r_edit_df):
-                            d_val_str = str(single_r_edit_df.iloc[idx_val].get("Date", ""))
+                        if not d_val_str and pd.api.types.is_integer(idx_val) and int(idx_val) in single_r_edit_df.index:
+                            d_val_str = str(single_r_edit_df.loc[int(idx_val)].get("Date", ""))
                         if not d_val_str:
                             disp_d = str(day_row.get("Display Date", "") or idx_val)
                             d_val_str = date_display_to_iso.get(disp_d, "")
                         if not d_val_str:
                             d_val_str = str(idx_val)
-                        d_val_date = pd.to_datetime(d_val_str, dayfirst=True).date()
+                        d_val_date = _parse_bill_date(d_val_str)
+                        d_iso_canon = str(d_val_date)
                         day_df = pd.DataFrame([day_row])
-                        day_df["Date"] = d_val_str
+                        day_df["Date"] = d_iso_canon
                         day_df["ID"] = int(rid)
                         day_df["Retailer"] = str(retailer_name)
 
@@ -14364,22 +14388,28 @@ elif menu == "🧾 Retailers Bill" or (menu == "🧾 Bills & Statements" and bil
                         total_p_upd += diff_res["payments_updated"]
                         total_p_ins += diff_res["payments_inserted"]
                         total_p_del += diff_res["payments_deleted"]
+                    save_ok = True
+                except Exception as _save_err:
+                    save_err_msg = str(_save_err)
                 finally:
                     st.session_state["is_saving_active"] = False
                     save_overlay.empty()
 
-                all_ch = total_e_upd + total_e_ins + total_e_del + total_p_upd + total_p_ins + total_p_del
-                if all_ch > 0:
-                    invalidate_data_cache()
-                    st.success(
-                        f"✅ Saved successfully for {retailer_name}!\n\n"
-                        f"• Milk entries: {total_e_upd} updated, {total_e_ins} added, {total_e_del} removed\n"
-                        f"• Payments: {total_p_upd} updated, {total_p_ins} added, {total_p_del} removed\n\n"
-                        f"Bill recalculating..."
-                    )
-                    st.rerun()
+                if not save_ok:
+                    st.error(f"❌ डेटा सेव्ह करताना त्रुटी आली (Error saving entries/payments): {save_err_msg}")
                 else:
-                    st.info("ℹ️ No changes were detected. Data is already up-to-date.")
+                    all_ch = total_e_upd + total_e_ins + total_e_del + total_p_upd + total_p_ins + total_p_del
+                    if all_ch > 0:
+                        invalidate_data_cache()
+                        st.success(
+                            f"✅ Saved successfully for {retailer_name}!\n\n"
+                            f"• Milk entries: {total_e_upd} updated, {total_e_ins} added, {total_e_del} removed\n"
+                            f"• Payments: {total_p_upd} updated, {total_p_ins} added, {total_p_del} removed\n\n"
+                            f"Bill recalculating..."
+                        )
+                        st.rerun()
+                    else:
+                        st.info("ℹ️ No changes were detected. Data is already up-to-date.")
 
     # ============================================================
     # SECTION: 💰 DIRECT RATE MANAGEMENT MATRIX FOR THIS RETAILER
@@ -14521,20 +14551,24 @@ elif menu == "🧾 Retailers Bill" or (menu == "🧾 Bills & Statements" and bil
             if save_single_price_btn and edited_rate_matrix_df is not None:
                 changed_by_date = {}
                 for idx, row in edited_rate_matrix_df.iterrows():
-                    orig_row = single_rate_matrix_df.iloc[idx] if (isinstance(idx, int) and idx < len(single_rate_matrix_df)) else None
+                    orig_row = (
+                        single_rate_matrix_df.loc[idx]
+                        if idx in single_rate_matrix_df.index
+                        else None
+                    )
                     d_iso = str(row.get("Date", "") or (orig_row.get("Date", "") if orig_row is not None else ""))
                     if not d_iso:
                         disp_d = str(row.get("Display Date", "") or (orig_row.get("Display Date", "") if orig_row is not None else ""))
                         d_iso = rate_date_display_to_iso.get(disp_d, "")
                     if not d_iso:
                         continue
-                    d_obj = pd.to_datetime(d_iso, dayfirst=True).date()
-                    
+                    d_obj = _parse_bill_date(d_iso)
+
                     for _, c in category_list_bill.iterrows():
                         cid = int(c["category_id"])
                         col = str(c["name"])
-                        new_p = round(float(pd.to_numeric(row.get(col, 0.0), errors="coerce") or 0.0), 2)
-                        old_p = round(float(pd.to_numeric(orig_row.get(col, 0.0) if isinstance(orig_row, pd.Series) else 0.0, errors="coerce") or 0.0), 2)
+                        new_p = round(_safe_num(row.get(col, 0.0), 0.0), 2)
+                        old_p = round(_safe_num(orig_row.get(col, 0.0) if isinstance(orig_row, pd.Series) else 0.0, 0.0), 2)
                         if new_p > 0 and abs(new_p - old_p) > 0.001:
                             if d_obj not in changed_by_date:
                                 changed_by_date[d_obj] = []
@@ -14563,6 +14597,8 @@ elif menu == "🧾 Retailers Bill" or (menu == "🧾 Bills & Statements" and bil
 
                     total_entries_upd = 0
                     total_dates_changed = len(changed_by_date)
+                    rate_save_ok = False
+                    rate_err_msg = None
                     try:
                         res = save_retailer_rate_changes_batch(
                             retailer_id=rid,
@@ -14570,18 +14606,24 @@ elif menu == "🧾 Retailers Bill" or (menu == "🧾 Bills & Statements" and bil
                             apply_to_future=apply_to_future,
                         )
                         total_entries_upd = res.get("entries_updated", 0)
+                        rate_save_ok = True
+                    except Exception as _rate_err:
+                        rate_err_msg = str(_rate_err)
                     finally:
                         st.session_state["is_saving_active"] = False
                         save_rate_overlay.empty()
 
-                    scope_lbl = "पुढील सर्व तारखांसाठी (All future dates)" if apply_to_future else "फक्त त्याच दिवसासाठी (Single-day only)"
-                    st.success(
-                        f"✅ {retailer_name} साठी {total_dates_changed} दिवसांचे दर यशस्वीरित्या बदलले!\n\n"
-                        f"• नियम: {scope_lbl}\n"
-                        f"• {total_entries_upd} डिलिव्हरी नोंदींचे दर व रक्कम पुन्हा मोजण्यात आली.\n\n"
-                        f"बिल त्वरित रिफ्रेश होत आहे..."
-                    )
-                    st.rerun()
+                    if not rate_save_ok:
+                        st.error(f"❌ दर सेव्ह करताना त्रुटी आली (Error saving rate changes): {rate_err_msg}")
+                    else:
+                        scope_lbl = "पुढील सर्व तारखांसाठी (All future dates)" if apply_to_future else "फक्त त्याच दिवसासाठी (Single-day only)"
+                        st.success(
+                            f"✅ {retailer_name} साठी {total_dates_changed} दिवसांचे दर यशस्वीरित्या बदलले!\n\n"
+                            f"• नियम: {scope_lbl}\n"
+                            f"• {total_entries_upd} डिलिव्हरी नोंदींचे दर व रक्कम पुन्हा मोजण्यात आली.\n\n"
+                            f"बिल त्वरित रिफ्रेश होत आहे..."
+                        )
+                        st.rerun()
 
 # ============================================================
 # PAGE: 🛡️ DATA HEALTH & BACKUP
